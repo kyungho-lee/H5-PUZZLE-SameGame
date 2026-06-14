@@ -197,13 +197,7 @@
         console.warn('[PG.inter] not ready — skipped');
         return;
       }
-      // isInterstitialSupported: mock 모드에서 false일 수 있으므로 mock은 체크 건너뜀
-      // (QA 검증기가 showInterstitial() 호출을 intercept하려면 반드시 호출되어야 함)
       var isMock = _bridge.platform.id === 'mock' || _bridge.platform.id === 'qa_tool';
-      if (!isMock && !_bridge.advertisement.isInterstitialSupported) {
-        console.warn('[PG.inter] isInterstitialSupported = false → skipped');
-        return;
-      }
 
       return new Promise(function (resolve) {
         var done = false;
@@ -238,12 +232,11 @@
                       || 'interstitialStateChanged';
         _bridge.advertisement.on(evInter, onState);
 
-        // mock: failed 즉시 종료 → 타임아웃은 백업용 (1초) / 실서버: 15초
-        var _interTimeout = isMock ? 1000 : 15000;
+        // 15초 안전 타임아웃
         timeout = setTimeout(function () {
           try { _bridge.advertisement.off(evInter, onState); } catch (e) {}
           finish();
-        }, _interTimeout);
+        }, 15000);
 
         // Promise.resolve() 래핑: mock 플랫폼에서 undefined 반환 시에도 안전
         console.log('[PG.inter] calling showInterstitial — isMock:', isMock);
@@ -267,14 +260,7 @@
         console.warn('[PG.rewarded] not ready — granted:false');
         return { granted: false };
       }
-      // isRewardedSupported: mock 모드에서 false일 수 있으므로 mock은 체크 건너뜀
-      // (QA 검증기가 showRewarded() 호출을 intercept하려면 반드시 호출되어야 함)
-      var isMockR = _bridge.platform.id === 'mock' || _bridge.platform.id === 'qa_tool';
-      if (!isMockR && !_bridge.advertisement.isRewardedSupported) {
-        console.warn('[PG.rewarded] isRewardedSupported = false → skipped');
-        if (SG.Notify) SG.Notify.info('Ad not available right now.');
-        return { granted: false };
-      }
+      var isMockR  = _bridge.platform.id === 'mock' || _bridge.platform.id === 'qa_tool';
 
       var pid = placementId || 'retry_reward';
 
@@ -299,34 +285,17 @@
           resolve({ granted });
         }
 
-        // rewarded 상태에서만 보상 지급 (closed로 건너뛰면 granted = false 유지)
-        // 오디오 뮤트/복원은 platform.on('audioStateChanged') 핸들러가 담당
+        // docs 상태: loading → opened → rewarded → closed (또는 failed)
+        // rewarded 상태일 때만 보상 지급. closed는 항상 종료 트리거.
         function onState(state) {
           console.log('[PG.rewarded] state:', state, '| done:', done);
           if (state === 'rewarded') {
-            // docs: rewarded 상태에서 rewardedPlacement 를 읽어 보상 종류 확인
-            var placement = '';
-            try { placement = _bridge.advertisement.rewardedPlacement || pid; } catch (e) { placement = pid; }
-            console.log('[PG.rewarded] placement:', placement);
-            granted = true;  // 시청 완료 → 보상 지급
+            granted = true;
           }
-          if (state === 'closed') {
+          if (state === 'closed' || state === 'failed') {
             try { _bridge.advertisement.off(evRew, onState); } catch (e) {}
+            if (state === 'failed') sawFailed = true;
             finish();
-          }
-          // mock 모드: Bridge가 failed 후 리스너를 내부 제거할 수 있음.
-          // off→on 으로 재등록해서 QA의 rewarded→closed 주입을 확실히 수신.
-          // 실서버: failed 즉시 종료.
-          if (state === 'failed') {
-            sawFailed = true;
-            if (isMockR) {
-              try { _bridge.advertisement.off(evRew, onState); } catch (e) {}
-              try { _bridge.advertisement.on(evRew, onState);  } catch (e) {}
-              // finish() 호출 안 함 — 30s 타임아웃 또는 QA 주입 대기
-            } else {
-              try { _bridge.advertisement.off(evRew, onState); } catch (e) {}
-              finish();
-            }
           }
         }
 
@@ -335,17 +304,12 @@
                     || 'rewardedStateChanged';
         _bridge.advertisement.on(evRew, onState);
 
-        // mock 모드: 30초 (QA 검증기 상호작용 대기) / 실서버: 15초
-        // mock에서는 timeout fire 후에도 listener 유지 — QA 검증기가 늦게 응답해도
-        // rewarded→closed 주입을 수신할 수 있어야 검증 패스 가능.
-        var _rewardTimeout = isMockR ? 30000 : 15000;
+        // 15초 안전 타임아웃
         timeout = setTimeout(function () {
-          sawFailed = true;  // 타임아웃도 실패로 분류
-          if (!isMockR) {
-            try { _bridge.advertisement.off(evRew, onState); } catch (e) {}
-          }
+          sawFailed = true;
+          try { _bridge.advertisement.off(evRew, onState); } catch (e) {}
           finish();
-        }, _rewardTimeout);
+        }, 15000);
 
         // Promise.resolve() 래핑: mock 플랫폼에서 undefined 반환 시에도 안전
         console.log('[PG.rewarded] calling showRewarded, pid:', pid, '| isMockR:', isMockR);

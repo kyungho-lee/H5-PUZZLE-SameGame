@@ -393,9 +393,73 @@
   }
   /* gameover 시 overlay 스크롤 허용 */
   #overlay.gameover { justify-content: flex-start; padding-top: 18px; overflow-y: auto; }
+
+  /* ── Ad modal (daily와 동일) ── */
+  #ad-modal {
+    position: fixed; inset: 0; z-index: 30;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(8,9,13,.98);
+  }
+  #ad-modal.hidden { display: none; }
+  .ad-modal-box {
+    display: flex; flex-direction: column; align-items: center;
+    gap: 12px; max-width: 300px; text-align: center;
+  }
+  .ad-modal-title {
+    font-family: 'Rajdhani', sans-serif; font-size: 16px;
+    font-weight: 700; letter-spacing: .2em; color: var(--accent);
+  }
+  .ad-placeholder {
+    width: 280px; height: 150px;
+    border: 1px solid var(--border); background: var(--panel);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .ad-mock {
+    display: flex; flex-direction: column; gap: 6px;
+    color: var(--textdim); font-size: 12px;
+  }
+  .ad-status {
+    font-size: 11px; color: var(--textdim);
+    letter-spacing: .04em; min-height: 1.4em;
+  }
+  .ad-progress-wrap {
+    width: 280px; height: 4px;
+    background: var(--border); border-radius: 2px; overflow: hidden;
+  }
+  .ad-progress-fill {
+    height: 100%; background: var(--accent); width: 0%;
+    transition: width .8s linear;
+  }
+  .btn-ad-cancel {
+    background: transparent; border: 1px solid var(--border);
+    color: var(--textdim); font-family: inherit; font-size: 11px;
+    letter-spacing: .1em; padding: 5px 20px; cursor: pointer;
+    transition: border-color .15s, color .15s;
+  }
+  .btn-ad-cancel:hover:not(:disabled) { border-color: var(--warn); color: var(--warn); }
+  .btn-ad-cancel:disabled { opacity: .3; cursor: not-allowed; }
+
+  /* ── DEV BAR ── */
+  #dev-bar {
+    display: none;
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 10000;
+    background: rgba(20,8,4,.95); border-top: 1px solid #602010;
+    padding: 4px 10px; gap: 8px; align-items: center;
+    font-family: 'Share Tech Mono', monospace; font-size: 11px;
+  }
+  body.dev-mode #dev-bar { display: flex !important; }
+  #dev-bar .dev-label { color: #ff6020; letter-spacing: .1em; margin-right: 4px; }
+  #dev-bar button {
+    background: transparent; border: 1px solid #602010; color: #c04020;
+    font-family: inherit; font-size: 10px; letter-spacing: .08em;
+    padding: 2px 10px; cursor: pointer;
+  }
+  #dev-bar button:hover { background: rgba(255,96,32,.35); }
+  #dev-bar #dev-status { flex: 1; color: #a06040; font-size: 10px; }
 </style>
 </head>
 <body>
+<script>if (new URLSearchParams(location.search).has('dev')) document.body.classList.add('dev-mode');</script>
 <div id="wrapper">
 
   <!-- HEADER -->
@@ -491,6 +555,27 @@
     <button class="btn" onclick="toggleMute()" id="btn-mute" title="Sound on/off">♪</button>
   </div>
 
+</div>
+
+<!-- AD MODAL — daily와 동일한 mock 광고 폴백 -->
+<div id="ad-modal" class="hidden">
+  <div class="ad-modal-box">
+    <div class="ad-modal-title">CONTINUE 광고</div>
+    <div class="ad-placeholder" id="ad-placeholder">
+      <div class="ad-mock" id="ad-mock-content">
+        <div style="font-size:26px">📱</div>
+        <div>광고 영역</div>
+        <div style="font-size:9px;color:#444;margin-top:4px">
+          HTTPS 호스팅 후 실제 광고 표시
+        </div>
+      </div>
+    </div>
+    <div class="ad-status" id="ad-status">광고 준비 중...</div>
+    <div class="ad-progress-wrap">
+      <div class="ad-progress-fill" id="ad-progress-fill"></div>
+    </div>
+    <button class="btn-ad-cancel" id="ad-cancel" onclick="cancelContinueAd()">취소</button>
+  </div>
 </div>
 
 <!-- ══════════════════════════════════════════════════════
@@ -1578,67 +1663,168 @@ function triggerDoubleScoreEffect(fromScore, toScore) {
 
 // ── 리워드 광고: 레벨 점수 2배 ──────────────────────────────────
 async function requestDoubleScore() {
-  console.log('[2×] requestDoubleScore called');
-  console.log('[2×] SG.CG.isAvailable():', SG.CG.isAvailable());
-
   const btn = document.getElementById('btn-ad-double');
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Loading…'; }
   olActionBtn.disabled = true;
 
-  // 리워드 광고 시작 전 — 배너 숨김 (풀스크린 광고와 overlap 방지)
-  SG.CG.hideBanner();
-  console.log('[2×] calling requestRewardedAd...');
-  const res = await SG.CG.requestRewardedAd('score_double');
-  console.log('[2×] requestRewardedAd result:', res);
-
-  olActionBtn.disabled = false;
-  if (res && res.granted) {
-    const prevScore  = sessionScore;
-    // _lastLevelScore 만큼 세션 누적에 추가 (2배 처리)
-    sessionScore    += _lastLevelScore;
-
-    // 시각 효과: 점수 카운트업 + 파티클 + 플래시
-    triggerDoubleScoreEffect(prevScore, sessionScore);
-
-    // 최고 기록 갱신 체크
-    if (sessionScore > getBest(currentDiff)) {
-      setBest(currentDiff, sessionScore);
-      svBest.textContent      = sessionScore.toLocaleString();
-      olBestNew.style.display = 'block';
+  // ── SDK 있으면 위임 ────────────────────────────────────────────
+  if (SG.CG.isAvailable()) {
+    SG.CG.hideBanner();
+    const res = await SG.CG.requestRewardedAd('score_double');
+    olActionBtn.disabled = false;
+    if (res && res.granted) {
+      _grantDoubleScore();
+      return;
     }
-    if (btn) btn.style.display = 'none';
-
-    // 이펙트 재생 후 다음 레벨 (1.5초 대기, startLevel 내부에서 배너 숨김 유지)
-    setTimeout(() => startLevel(), 1500);
-  } else {
-    // 광고 실패/건너뜀 → 버튼 복원, 플레이어가 ▶ LEVEL X 버튼으로 직접 진행
+    // granted:false — 사용자가 광고를 닫음 → 버튼 복원 후 종료 (폴백 모달 X)
     SG.CG.showBanner();
     if (btn) { btn.disabled = false; btn.textContent = '📺 2× SCORE'; }
+    return;
   }
+
+  // ── 폴백: 자체 모달 (SDK 없음 또는 광고 미지원) ────────────────
+  const adModal = document.getElementById('ad-modal');
+  adModal.querySelector('.ad-modal-title').textContent = '2× SCORE 광고';
+  adModal.classList.remove('hidden');
+  _setAdState(AD.LOADING);
+  _adGrantCallback = _grantDoubleScore;
+  setTimeout(_startMockAd, 600);
 }
 
-// ── 리워드 광고: 게임오버 후 이어하기 ───────────────────────────
+function _grantDoubleScore() {
+  const adModal = document.getElementById('ad-modal');
+  adModal.classList.add('hidden');
+  _adState         = AD.IDLE;
+  _adGrantCallback = null;
+  olActionBtn.disabled = false;
+  const prevScore = sessionScore;
+  sessionScore   += _lastLevelScore;
+  triggerDoubleScoreEffect(prevScore, sessionScore);
+  if (sessionScore > getBest(currentDiff)) {
+    setBest(currentDiff, sessionScore);
+    svBest.textContent      = sessionScore.toLocaleString();
+    olBestNew.style.display = 'block';
+  }
+  const btn = document.getElementById('btn-ad-double');
+  if (btn) btn.style.display = 'none';
+  setTimeout(() => startLevel(), 1500);
+}
+
+// ── 리워드 광고: 게임오버 후 이어하기 (daily와 동일한 ad modal 폴백) ──
+const AD = { IDLE:'idle', LOADING:'loading', PLAYING:'playing',
+             GRANTED:'granted', SKIPPED:'skipped', FAILED:'failed' };
+let _adState        = AD.IDLE;
+let _adTimerHnd     = null;
+let _adElapsed      = 0;
+let _adDuration     = 0;
+let _adGrantCallback = null;
+
 async function requestContinue() {
   const btn = document.getElementById('btn-ad-continue');
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Loading…'; }
   olActionBtn.disabled = true;
 
-  // 리워드 광고 시작 전 — 배너 숨김
-  SG.CG.hideBanner();
-  const res = await SG.CG.requestRewardedAd('continue_game');
-
-  olActionBtn.disabled = false;
-  if (res && res.granted) {
-    _canContinue    = false;
-    _continueUsed   = true;
-    if (btn) btn.style.display = 'none';
-    // 세션 점수 유지하며 새 레벨 시작 (startLevel 내부에서 배너 숨김 유지)
-    startLevel();
-  } else {
-    // 광고 실패/건너뜀 → 게임오버 오버레이로 복귀 → 배너 복원
+  // ── CrazyGames / Playgama SDK 있으면 위임 ──────────────────────
+  if (SG.CG.isAvailable()) {
+    SG.CG.hideBanner();
+    const res = await SG.CG.requestRewardedAd('continue_game');
+    olActionBtn.disabled = false;
+    if (res && res.granted) {
+      _grantContinue();
+      return;
+    }
+    // granted:false — 사용자가 광고를 닫음 → 버튼 복원 후 종료 (폴백 모달 X)
     SG.CG.showBanner();
     if (btn) { btn.disabled = false; btn.textContent = '📺 CONTINUE'; }
+    return;
   }
+
+  // ── 폴백: 자체 모달 (SDK 없음 또는 광고 미지원) ────────────────
+  const adModal = document.getElementById('ad-modal');
+  adModal.querySelector('.ad-modal-title').textContent = 'CONTINUE 광고';
+  adModal.classList.remove('hidden');
+  _setAdState(AD.LOADING);
+  _adGrantCallback = _grantContinue;
+  setTimeout(_startMockAd, 600);
+}
+
+function _setAdState(state) {
+  _adState = state;
+  const statusEl  = document.getElementById('ad-status');
+  const cancelBtn = document.getElementById('ad-cancel');
+  const fillEl    = document.getElementById('ad-progress-fill');
+  if (!statusEl) return;
+  switch (state) {
+    case AD.LOADING:
+      statusEl.textContent = '광고 로딩 중...';
+      cancelBtn.disabled   = false; cancelBtn.textContent = '취소';
+      if (fillEl) fillEl.style.width = '0%';
+      break;
+    case AD.PLAYING:
+      statusEl.textContent = '광고 시청 중 — 끝까지 시청해주세요';
+      cancelBtn.disabled   = true;
+      break;
+    case AD.GRANTED:
+      statusEl.textContent = '✓ 완료! 이어하기 시작...';
+      cancelBtn.disabled   = true;
+      if (fillEl) fillEl.style.width = '100%';
+      break;
+    case AD.SKIPPED:
+      statusEl.textContent = '광고를 끝까지 시청해야 이어하기가 가능합니다.';
+      cancelBtn.disabled   = false; cancelBtn.textContent = '닫기';
+      break;
+    case AD.FAILED:
+      statusEl.textContent = '❌ 광고 로드 실패. 잠시 후 다시 시도해주세요.';
+      cancelBtn.disabled   = false; cancelBtn.textContent = '닫기';
+      break;
+  }
+}
+
+function cancelContinueAd() {
+  if (_adState === AD.PLAYING) return;
+  if (_adTimerHnd) { clearInterval(_adTimerHnd); _adTimerHnd = null; }
+  const adModal = document.getElementById('ad-modal');
+  adModal.classList.add('hidden');
+  _adState         = AD.IDLE;
+  _adGrantCallback = null;
+  olActionBtn.disabled = false;
+  // 어느 버튼에서 열었든 모두 복원
+  const btnC = document.getElementById('btn-ad-continue');
+  if (btnC && btnC.style.display !== 'none') { btnC.disabled = false; btnC.textContent = '📺 CONTINUE'; }
+  const btnD = document.getElementById('btn-ad-double');
+  if (btnD && btnD.style.display !== 'none') { btnD.disabled = false; btnD.textContent = '📺 2× SCORE'; }
+}
+
+function _startMockAd() {
+  // ?dev 파라미터 시 5초, 아니면 30초
+  const isDev = new URLSearchParams(location.search).has('dev');
+  _adDuration = isDev ? 5 : 30;
+  _adElapsed  = 0;
+  _setAdState(AD.PLAYING);
+  const fillEl = document.getElementById('ad-progress-fill');
+  _adTimerHnd = setInterval(() => {
+    _adElapsed++;
+    const pct = Math.min(100, Math.round(_adElapsed / _adDuration * 100));
+    if (fillEl) fillEl.style.width = pct + '%';
+    if (_adElapsed >= _adDuration) {
+      clearInterval(_adTimerHnd); _adTimerHnd = null;
+      _setAdState(AD.GRANTED);
+      setTimeout(() => { if (_adGrantCallback) _adGrantCallback(); }, 800);
+    }
+  }, 1000);
+}
+
+function _grantContinue() {
+  const adModal = document.getElementById('ad-modal');
+  adModal.classList.add('hidden');
+  _adState         = AD.IDLE;
+  _adGrantCallback = null;
+  _canContinue     = false;
+  _continueUsed    = true;
+  const btn = document.getElementById('btn-ad-continue');
+  if (btn) btn.style.display = 'none';
+  olActionBtn.disabled = false;
+  startLevel();
 }
 
 function showOverlay(type, score) {
@@ -1901,7 +2087,7 @@ function closeHallOfFame() {
     await SG.PG.init();                            // Bridge 선주입 → 즉시 사용
   } else {
     await SG.CG.init();                            // CrazyGames SDK (priority)
-    if (!SG.CG.isAvailable() && window.SG && SG.PG) {
+    if (!SG.CG.isAvailable() && SG.PG) {
       await SG.PG.init();                          // Playgama Bridge (fallback)
     }
   }
@@ -1946,6 +2132,42 @@ function closeHallOfFame() {
     SG.Notify.error('SDK_INIT', { detail: e && (e.message || String(e)) });
   }
 });
+</script>
+
+<!-- DEV BAR — ?dev 파라미터로 활성화 -->
+<div id="dev-bar">
+  <span class="dev-label">⚙ DEV</span>
+  <button onclick="devResetBest()">최고기록 초기화</button>
+  <button onclick="devResetAll()">전체 초기화</button>
+  <span id="dev-status"></span>
+</div>
+
+<script>
+(function () {
+  const isDev = new URLSearchParams(location.search).has('dev');
+  if (!isDev) return;
+  document.body.classList.add('dev-mode');
+
+  function devStatus(msg) {
+    const el = document.getElementById('dev-status');
+    el.textContent = msg;
+    setTimeout(() => { el.textContent = ''; }, 2500);
+  }
+
+  window.devResetBest = function () {
+    const keys = Object.keys(localStorage).filter(k => k.startsWith('samegame_best_'));
+    keys.forEach(k => localStorage.removeItem(k));
+    const el = document.getElementById('sv-best');
+    if (el) el.textContent = '0';
+    devStatus('최고기록 삭제 (' + keys.length + '개)');
+  };
+
+  window.devResetAll = function () {
+    const keys = Object.keys(localStorage).filter(k => k.startsWith('samegame_'));
+    keys.forEach(k => localStorage.removeItem(k));
+    devStatus('전체 삭제 (' + keys.length + '개 키) — 새로고침 권장');
+  };
+})();
 </script>
 </body>
 </html>

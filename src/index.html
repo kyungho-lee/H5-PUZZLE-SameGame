@@ -863,19 +863,19 @@ async function openAdModal() {
   const btn = document.getElementById('btn-ad-retry');
   if (btn) btn.disabled = true;
 
-  // ── CrazyGames 보상형 광고 (플랫폼이 UI 전체를 담당) ──────────
+  // ── CrazyGames / Playgama SDK 있으면 위임 ──────────────────────
   if (SG.CG.isAvailable()) {
     const res = await SG.CG.requestRewardedAd();
     if (res.granted) {
       _grantRetry();
-    } else {
-      // 광고 취소 / 실패 → 버튼 복원
-      if (btn) { btn.disabled = false; btn.textContent = '📺 광고 시청 후 재도전'; }
+      return;
     }
+    // granted:false — 사용자가 광고를 닫음 → 버튼 복원 후 종료 (폴백 모달 X)
+    if (btn) { btn.disabled = false; btn.textContent = '📺 광고 시청 후 재도전'; }
     return;
   }
 
-  // ── 폴백: 자체 모달 (AdSense GPT 또는 모의 광고) ──────────────
+  // ── 폴백: 자체 모달 (AdSense GPT, 모의 광고, 또는 광고 미지원) ──
   adModal.classList.remove('hidden');
   _setAdState(AD.LOADING);
 
